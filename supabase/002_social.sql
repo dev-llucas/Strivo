@@ -539,12 +539,20 @@ create policy "read lives"
     or exists (select 1 from public.follows f where f.follower_id = auth.uid() and f.following_id = streamer_id)
   );
 
+-- A capa só pode ser um arquivo da pasta da própria pessoa.
 create policy "start own live"
-  on public.lives for insert with check (auth.uid() = streamer_id and status = 'live' and viewer_count = 0);
+  on public.lives for insert with check (
+    auth.uid() = streamer_id and status = 'live' and viewer_count = 0
+    and (thumbnail_path is null or thumbnail_path like 'users/' || auth.uid()::text || '/%')
+  );
 
 create policy "update own live"
   on public.lives for update
-  using (auth.uid() = streamer_id) with check (auth.uid() = streamer_id);
+  using (auth.uid() = streamer_id)
+  with check (
+    auth.uid() = streamer_id
+    and (thumbnail_path is null or thumbnail_path like 'users/' || auth.uid()::text || '/%')
+  );
 
 -- O contador de espectadores é do servidor, não do app.
 revoke update on public.lives from anon, authenticated;

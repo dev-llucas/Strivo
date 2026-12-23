@@ -62,16 +62,15 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   return (
     <FeedbackContext.Provider value={value}>
       {children}
-      <ConfirmDialog
-        visible={!!dialog}
-        title={dialog?.title ?? ""}
-        message={dialog?.message}
-        confirmLabel={dialog?.confirmLabel ?? ""}
-        cancelLabel={dialog?.cancelLabel}
-        destructive={dialog?.destructive}
-        onConfirm={() => settle(true)}
-        onCancel={() => settle(false)}
-      />
+      {/* Montada só ao abrir: assim fica por cima das outras janelas (web). */}
+      {dialog ? (
+        <ConfirmDialog
+          {...dialog}
+          visible
+          onConfirm={() => settle(true)}
+          onCancel={() => settle(false)}
+        />
+      ) : null}
       <Toast message={toastMsg} />
     </FeedbackContext.Provider>
   );
