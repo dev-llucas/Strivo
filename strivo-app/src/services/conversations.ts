@@ -41,6 +41,8 @@ const listeners = new Set<() => void>();
 let channel: RealtimeChannel | null = null;
 let channelUsers = 0;
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+// Muda a cada troca de conta: resposta pedida pela conta anterior é descartada.
+let session = 0;
 
 function setState(patch: Partial<State>) {
   state = { ...state, ...patch };
@@ -59,16 +61,29 @@ async function myId() {
   return data.session?.user.id ?? null;
 }
 
+/** Esquece tudo da conta atual. Chamado quando a conta muda ou sai. */
+export function resetConversations() {
+  session += 1;
+  if (reloadTimer) clearTimeout(reloadTimer);
+  reloadTimer = null;
+  if (channel) supabase.removeChannel(channel);
+  channel = null;
+  setState({ list: [], loaded: false, messages: {} });
+}
+
 // ---- Leitura ---------------------------------------------------------------
 
 export async function loadConversations() {
+  const started = session;
   const { data, error } = await supabase.rpc("get_conversations");
+  if (started !== session) return;
   if (error) {
     console.log("Erro get_conversations:", error.message);
     setState({ loaded: true });
     return;
   }
   const me = await myId();
+  if (started !== session) return;
   const list: Conversation[] = (data ?? []).map((r: any) => ({
     id: r.id,
     peer: r.peer,
@@ -84,12 +99,13 @@ export async function loadConversations() {
 }
 
 async function loadMessages(conversationId: string) {
-  const [{ data: rows, error }, me] = await Promise.all([
+  const started = session;
+  const [{ data: newest, error }, me] = await Promise.all([
     supabase
       .from("messages")
       .select("id, sender_id, body, reply_to, created_at, edited_at")
       .eq("conversation_id", conversationId)
-      .order("created_at", { ascending: true })
+      .order("created_at", { ascending: false })
       .limit(500),
     myId(),
   ]);
@@ -97,14 +113,18 @@ async function loadMessages(conversationId: string) {
     console.log("Erro mensagens:", error.message);
     return;
   }
-  const ids = (rows ?? []).map((m) => m.id);
+  // O banco devolve as 500 mais novas; a tela mostra da mais antiga para a mais nova.
+  const rows = [...(newest ?? [])].reverse();
+  const ids = rows.map((m) => m.id);
   const { data: reactions } = ids.length
     ? await supabase.from("message_reactions").select("message_id, user_id, emoji").in("message_id", ids)
     : { data: [] as { message_id: string; user_id: string; emoji: string }[] };
 
+  if (started !== session) return;
+
   const peerName = state.list.find((c) => c.id === conversationId)?.peer.name ?? "";
-  const byId = new Map((rows ?? []).map((m) => [m.id, m]));
-  const messages: Message[] = (rows ?? []).map((m) => {
+  const byId = new Map(rows.map((m) => [m.id, m]));
+  const messages: Message[] = rows.map((m) => {
     const replied = m.reply_to ? byId.get(m.reply_to) : undefined;
     const mineReaction = reactions?.find((r) => r.message_id === m.id && r.user_id === me);
     const anyReaction = reactions?.find((r) => r.message_id === m.id);
@@ -131,8 +151,13 @@ function ensureChannel() {
   channel = supabase
     .channel("strivo-messages")
     .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
-      const row = (payload.new ?? payload.old) as { conversation_id?: string } | undefined;
-      scheduleRefresh(row?.conversation_id);
+      if (payload.eventType === "DELETE") {
+        // Ao apagar, o Supabase só manda o id da mensagem.
+        const id = payload.old.id;
+        scheduleRefresh(Object.keys(state.messages).find((c) => state.messages[c].some((m) => m.id === id)));
+        return;
+      }
+      scheduleRefresh(payload.new.conversation_id);
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, () => {
       Object.keys(state.messages).forEach((id) => loadMessages(id));

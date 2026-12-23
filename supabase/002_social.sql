@@ -153,7 +153,46 @@ drop policy if exists "mark story seen"      on public.story_views;
 drop policy if exists "read story views"     on public.story_views;
 
 create policy "read active stories"
-  on public.stories for select using (expires_at > now() or author_id = auth.uid());
+  on public.stories for select to authenticated
+  using (
+    author_id = auth.uid()
+    or (expires_at > now() and exists (
+      select 1 from public.follows f
+      where f.follower_id = auth.uid() and f.following_id = author_id
+    ))
+  );
+
+-- O arquivo do storie segue a mesma regra
+create or replace function public.can_read_post_file(p_path text)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select
+    split_part(p_path, '/', 2) = auth.uid()::text
+    or not exists (
+      select 1 from public.media m join public.stories s on s.media_id = m.id
+      where m.bucket = 'posts' and m.path = p_path
+    )
+    or exists (
+      select 1 from public.media m join public.post_media pm on pm.media_id = m.id
+      where m.bucket = 'posts' and m.path = p_path
+        and m.owner_id::text = split_part(p_path, '/', 2)
+    )
+    or exists (
+      select 1 from public.media m
+      join public.stories s on s.media_id = m.id
+      join public.follows f on f.following_id = s.author_id and f.follower_id = auth.uid()
+      where m.bucket = 'posts' and m.path = p_path and s.expires_at > now()
+        and m.owner_id::text = split_part(p_path, '/', 2)
+    );
+$$;
+revoke execute on function public.can_read_post_file(text) from public, anon;
+grant execute on function public.can_read_post_file(text) to authenticated;
+
+drop policy if exists "posts read authenticated" on storage.objects;
+create policy "posts read authenticated"
+  on storage.objects for select to authenticated
+  using (bucket_id = 'posts' and public.can_read_post_file(name));
 
 -- Só dá para publicar storie com mídia própria.
 create policy "insert own story"

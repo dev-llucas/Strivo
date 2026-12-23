@@ -3,9 +3,11 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { supabase } from "../lib/supabase";
+import { resetConversations } from "../services/conversations";
 
 export interface AuthUser {
   id: string;
@@ -67,6 +69,7 @@ async function fetchProfile(userId: string): Promise<AuthUser | null> {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const lastUserId = useRef<string | null>(null);
 
   const loadUser = useCallback(async (userId: string) => {
     const profile = await fetchProfile(userId);
@@ -85,6 +88,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session) => {
+        const id = session?.user.id ?? null;
+        if (lastUserId.current && lastUserId.current !== id) resetConversations();
+        lastUserId.current = id;
         if (session?.user) {
           loadUser(session.user.id);
         } else {

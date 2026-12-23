@@ -4,7 +4,7 @@ import { useFeedback } from "@/src/contexts/FeedbackContext";
 import { addComment, Comment, deleteComment, fetchComments, shortAgo } from "@/src/services/posts";
 import { colors, fonts } from "@/src/theme/strivo";
 import { Send, X } from "lucide-react-native";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Avatar } from "./Avatar";
 
@@ -27,19 +27,25 @@ export function CommentsSheet({ postId, postAuthorId, onClose, onCountChange }: 
   const [sending, setSending] = useState(false);
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
 
+  // Guardado em ref para um callback novo não recarregar os comentários.
+  const countChange = useRef(onCountChange);
+  useEffect(() => {
+    countChange.current = onCountChange;
+  }, [onCountChange]);
+
   const load = useCallback(async (id: number) => {
     setLoading(true);
     try {
       const list = await fetchComments(id);
       setComments(list);
-      onCountChange?.(id, list.length);
+      countChange.current?.(id, list.length);
     } catch {
       setComments([]);
       toast("Não foi possível carregar os comentários");
     } finally {
       setLoading(false);
     }
-  }, [onCountChange, toast]);
+  }, [toast]);
 
   useEffect(() => {
     if (postId === null) return;
